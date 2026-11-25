@@ -94,9 +94,17 @@ class EbookChapterTextBlock {
 }
 
 class PreparedEbookChapter {
-  const PreparedEbookChapter(this.html, this.blocks);
+  PreparedEbookChapter(this.html, this.blocks, {Set<String> anchors = const {}})
+    : anchors = Set.unmodifiable(anchors);
   final String html;
   final List<EbookChapterTextBlock> blocks;
+
+  /// Every `id` and `<a name>` declared by the chapter, including the generated
+  /// block anchors. Anchor navigation uses this to distinguish a target that
+  /// is still building from one this chapter cannot provide.
+  final Set<String> anchors;
+
+  bool hasAnchor(String id) => anchors.contains(id);
 
   int get estimatedBytes =>
       2 *
@@ -145,6 +153,7 @@ PreparedEbookChapter prepareEbookChapter(String source) {
   final body = document.body;
   if (body == null) return PreparedEbookChapter(source, const []);
   final ids = <String>{};
+  final names = <String>{};
   final pending = <(dom.Node, int)>[(body, 0)];
   var count = 0;
   while (pending.isNotEmpty) {
@@ -154,7 +163,11 @@ PreparedEbookChapter prepareEbookChapter(String source) {
         'This chapter is too complex for the portable reader.',
       );
     }
-    if (node is dom.Element && node.id.isNotEmpty) ids.add(node.id);
+    if (node is dom.Element) {
+      if (node.id.isNotEmpty) ids.add(node.id);
+      final name = node.attributes['name'];
+      if (name != null && name.isNotEmpty) names.add(name);
+    }
     for (final child in node.nodes.reversed) {
       pending.add((child, depth + 1));
     }
@@ -210,7 +223,11 @@ PreparedEbookChapter prepareEbookChapter(String source) {
       stack.add((child, false));
     }
   }
-  return PreparedEbookChapter(document.outerHtml, List.unmodifiable(blocks));
+  return PreparedEbookChapter(
+    document.outerHtml,
+    List.unmodifiable(blocks),
+    anchors: <String>{...ids, ...names},
+  );
 }
 
 /// Controller for the portable EPUB renderer. It shares the app's reading

@@ -291,6 +291,43 @@ try {
     await waitForSection(1)
     await checkNativeSelection(1, '#fixed-two')
     await assert.rejects(open(join(temporary,'encrypted.epub')),/DRM-protected/)
+    // Deep anchors: a contents entry and an in-book link must land on the
+    // target element, not only on the chapter start.
+    await command('appearance',{flow:'paginated'})
+    const anchoredBook = await open(join(temporary,'fixture.epub'))
+    const tocEntriesAgain = items => items.flatMap(item => [item, ...tocEntriesAgain(item.children)])
+    const deep = tocEntriesAgain(anchoredBook.toc).find(item => item.label === 'Deep shelf')
+    assert.equal(deep?.href, 'OPS/one.xhtml#deep')
+    const fraction = async () => (await lastEvent('location'))?.fraction ?? 0
+    await command('goTo',{target:'OPS/one.xhtml#start'})
+    await waitForSection(0)
+    await page.waitForTimeout(200)
+    const startFraction = await fraction()
+    assert(startFraction < 0.3, `The chapter start must stay near the top (got ${startFraction})`)
+    await page.evaluate(() => window.__messages = window.__messages.filter(message => message.event !== 'location'))
+    await command('goTo',{target:deep.href})
+    await page.waitForFunction(() =>
+        (window.__messages.filter(message => message.event === 'location').at(-1)?.data.fraction ?? 0) > 0.35,
+        null, {timeout:12000})
+    const deepFraction = await fraction()
+    assert(deepFraction > startFraction + 0.2, `A deep anchor must advance the page (${startFraction} -> ${deepFraction})`)
+    assert.equal((await lastEvent('location')).sectionIndex, 0)
+    // The same target from an in-book link click at the top of the chapter.
+    await command('goTo',{target:'OPS/one.xhtml#start'})
+    await waitForSection(0)
+    await page.waitForTimeout(200)
+    await page.evaluate(() => window.__messages = window.__messages.filter(message => message.event !== 'location'))
+    await page.waitForFunction(() => !!document.querySelector('foliate-view').renderer
+        .getContents().find(item => item.doc?.querySelector('a[href="#deep"]')))
+    await page.evaluate(() => {
+        const view = document.querySelector('foliate-view')
+        const {doc} = view.renderer.getContents().find(item => item.doc?.querySelector('a[href="#deep"]'))
+        doc.querySelector('a[href="#deep"]').click()
+    })
+    await page.waitForFunction(() =>
+        (window.__messages.filter(message => message.event === 'location').at(-1)?.data.fraction ?? 0) > 0.35,
+        null, {timeout:12000})
+    assert.equal((await lastEvent('location')).sectionIndex, 0)
     for (const file of process.argv.slice(2)) {
         const info = await open(resolve(file))
         const payload = await command('exportPublication')

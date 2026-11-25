@@ -44,6 +44,9 @@ class EbookChapterReader extends StatefulWidget {
 }
 
 class _EbookChapterReaderState extends State<EbookChapterReader> {
+  static const _anchorRetryDelay = Duration(milliseconds: 50);
+  static const _anchorRetryAttempts = 60;
+
   late EbookChapterReaderController _controller;
   late EbookAppearance _appearance;
   late int _index;
@@ -247,20 +250,43 @@ class _EbookChapterReaderState extends State<EbookChapterReader> {
     final generation = ++_navigationGeneration;
     _restoring = true;
     var anchored = false;
-    try {
-      if (target.fragment.isNotEmpty && _html.currentState != null) {
-        anchored = await _html.currentState!.scrollToAnchor(target.fragment);
-      }
-    } on Exception {
-      // A target can disappear during a publisher-markup rebuild. Fall back
-      // to its stored scroll fraction if this navigation is still current.
+    final prepared = _prepared;
+    if (target.fragment.isNotEmpty &&
+        (prepared == null || prepared.hasAnchor(target.fragment))) {
+      anchored = await _scrollToAnchor(target.fragment, generation);
     }
-    if (!mounted || generation != _navigationGeneration) return;
+    if (!mounted || generation != _navigationGeneration) {
+      _restoring = false;
+      return;
+    }
     if (!anchored && _scroll.hasClients) {
       _scroll.jumpTo(_scroll.position.maxScrollExtent * target.progress);
     }
     _restoring = false;
     _emitLocation(fragment: anchored ? target.fragment : '');
+  }
+
+  /// Long chapters build their HTML asynchronously, so their anchors can
+  /// appear several frames after the chapter is announced. A contents entry
+  /// usually has no stored fraction; falling back early would silently stop
+  /// at the chapter start instead of jumping to the link target.
+  Future<bool> _scrollToAnchor(String fragment, int generation) async {
+    for (var attempt = 0; attempt < _anchorRetryAttempts; attempt++) {
+      if (!mounted || generation != _navigationGeneration) return false;
+      final state = _html.currentState;
+      if (state != null) {
+        try {
+          if (await state.scrollToAnchor(fragment)) return true;
+        } on Exception {
+          // A publisher-markup rebuild can replace the anchor tree.
+        }
+      }
+      if (attempt + 1 == _anchorRetryAttempts) break;
+      await Future<void>.delayed(_anchorRetryDelay);
+      if (!mounted || generation != _navigationGeneration) return false;
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    return false;
   }
 
   void _onScroll() {

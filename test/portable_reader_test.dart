@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crisperbooks/crisperbooks.dart';
@@ -392,6 +393,70 @@ void main() {
           book.chapters,
         )!.fragment,
         'other ü%25',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'deep anchors scroll after an asynchronous chapter build',
+    (tester) async {
+      final filler = List.generate(
+        900,
+        (index) => '<p>Paragraph $index of the long shelf.</p>',
+      ).join();
+      final book = _htmlBook([
+        '<h1 id="start">Top of the long shelf</h1>$filler'
+            '<h2 id="deep">The deep shelf</h2>$filler',
+      ]);
+      final controller = EbookChapterReaderController();
+      addTearDown(controller.dispose);
+      var ready = false;
+      final deepTarget = '${book.chapters.first.path}#deep';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EbookChapterReader(
+              document: book,
+              onLocationChanged: (_) {},
+              controller: controller,
+              onReady: (_) {
+                if (ready) return;
+                ready = true;
+                // Tapping a contents entry as soon as the chapter announces
+                // readiness races the asynchronous HTML build.
+                unawaited(controller.goTo(deepTarget));
+              },
+            ),
+          ),
+        ),
+      );
+      // Wait only until the reader is ready, which happens before the long
+      // chapter's asynchronous HTML build finishes.
+      Future<void> load() async {
+        for (var round = 0; round < 400 && !ready; round++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(ready, isTrue, reason: 'The chapter reader never became ready.');
+      }
+
+      await load();
+      final scroll = tester
+          .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
+          .controller!;
+      for (var round = 0; round < 400 && scroll.offset <= 1000; round++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(
+        scroll.offset,
+        greaterThan(1000),
+        reason: 'The anchor jump must survive the async HTML build',
       );
       expect(tester.takeException(), isNull);
     },
