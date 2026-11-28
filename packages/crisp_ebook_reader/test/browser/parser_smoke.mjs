@@ -89,7 +89,8 @@ try {
                 assert.equal(payload.toc[0].label,'Part One')
                 assert.equal(payload.toc[0].href,'','A non-link TOC heading remains a group')
                 assert.equal(payload.toc[0].children.length,1)
-                assert.equal(payload.toc[0].children[0].children[0].label,'Second shelf')
+                // d464f62 added an in-chapter "Deep shelf" anchor before the second chapter.
+                assert.deepEqual(payload.toc[0].children[0].children.map(entry => entry.label),['Deep shelf','Second shelf'])
                 assert.deepEqual(payload.readingOrder.map(chapter => chapter.title),['The blue library','Second shelf'])
                 assert(!payload.warnings.some(warning => warning.includes('navigation')))
                 const styles = payload.resources.filter(item => item.mediaType === 'text/css')
